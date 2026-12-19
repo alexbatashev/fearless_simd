@@ -1,0 +1,67 @@
+// Copyright 2026 the Fearless_SIMD Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+// Signature-only dependency for Charon. The Lean definitions supply the semantics.
+#![allow(non_camel_case_types, dead_code, unused_variables, non_snake_case)]
+
+#[cfg(not(fearless_simd_hax))]
+compile_error!("This signature crate is exclusively for hax extraction.");
+
+#[derive(Copy, Clone)]
+pub struct Sse2;
+
+impl Sse2 {
+    pub unsafe fn assume_supported() -> Self {
+        unimplemented!()
+    }
+}
+
+// Unselected functions still have to typecheck before Charon can select a
+// generic kernel. These declarations are rejected if reachable from a root.
+#[derive(Clone, Copy, Debug)]
+pub struct Level;
+
+impl Level {
+    pub fn new() -> Self { unimplemented!() }
+    pub const fn baseline() -> Self { unimplemented!() }
+}
+
+// Keep the token opaque to the Rust caller. No dispatch decision is modeled.
+#[doc(hidden)]
+pub fn unsupported_dispatch(_: Level) -> impl Simd { Sse2 }
+
+#[macro_export]
+macro_rules! dispatch {
+    ($level:expr, $s:ident => $body:expr $(,)?) => ({
+        let $s = $crate::unsupported_dispatch($level);
+        $body
+    });
+}
+
+// The recursive bound keeps the native types bundled in ordinary extractions.
+// For selected kernels Charon must lift them into type parameters: Aeneas
+// cannot join loop states containing unresolved associated types.
+#[cfg(not(fearless_simd_hax_lift))]
+pub trait Backend<S: Simd> {}
+#[cfg(fearless_simd_hax_lift)]
+pub trait Backend<S> {}
+impl Backend<Sse2> for Sse2 {}
+
+pub trait SimdInto<T,S> {
+    fn simd_into(self, simd:S) -> T;
+}
+impl<T,S:Simd,U> SimdInto<T,S> for U {
+    fn simd_into(self, _:S) -> T {unimplemented!()}
+}
+
+pub trait SimdFrom<T, S> {
+    fn simd_from(simd: S, x: T) -> Self;
+}
+impl<T, S> SimdFrom<T, S> for T {
+    fn simd_from(_: S, _: T) -> Self { unimplemented!() }
+}
+
+pub trait Input32 {}
+impl Input32 for u32 {}
+impl Input32 for [u32; 4] {}
+impl<S> Input32 for u32x4<S> {}

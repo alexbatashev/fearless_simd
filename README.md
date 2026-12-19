@@ -47,6 +47,7 @@ The remaining packages are development tools and tests:
 - `fearless_simd_gen`: A code generator, used to generate the low signal-to-noise parts of the Fearless SIMD crate.
 - `fearless_simd_tests`: Tests of functionality in Fearless SIMD, to validate that all implementations give the same and correct results.
 - `fearless_simd_dev_macros`: Procedural macros used in `fearless_simd_tests` to generate versions of each test for each SIMD level supported on the current machine.
+- [Verify a Rust crate](verification/support/README.md) with inline Verus contracts, Kani harnesses or Cargo-based hax/Lean extraction. See [binding coverage](verification/support/coverage.tsv) and [generic filter proofs](verification/filter/README.md).
 
 ## History
 

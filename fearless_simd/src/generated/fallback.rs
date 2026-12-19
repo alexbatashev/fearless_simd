@@ -86,20 +86,147 @@ impl ArchTypes for Fallback {
     type u64x8 = crate::support::Aligned512<[u64; 8usize]>;
     type mask64x8 = crate::support::Aligned512<[i64; 8usize]>;
 }
+#[allow(unexpected_cfgs, reason = "Private Kani proof backend selectors")]
 impl Simd for Fallback {
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type f32s = f32x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type f32s = f32x16<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type f32s = f32x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type f64s = f64x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type f64s = f64x8<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type f64s = f64x2<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type u8s = u8x32<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type u8s = u8x64<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type u8s = u8x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type i8s = i8x32<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type i8s = i8x64<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type i8s = i8x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type u16s = u16x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type u16s = u16x32<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type u16s = u16x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type i16s = i16x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type i16s = i16x32<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type i16s = i16x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type u32s = u32x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type u32s = u32x16<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type u32s = u32x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type i32s = i32x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type i32s = i32x16<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type i32s = i32x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type u64s = u64x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type u64s = u64x8<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type u64s = u64x2<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type i64s = i64x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type i64s = i64x8<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type i64s = i64x2<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type mask8s = mask8x32<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type mask8s = mask8x64<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type mask8s = mask8x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type mask16s = mask16x16<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type mask16s = mask16x32<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type mask16s = mask16x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type mask32s = mask32x8<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type mask32s = mask32x16<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type mask32s = mask32x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_256))]
+    type mask64s = mask64x4<Self>;
+    #[cfg(all(kani, feature = "force_support_fallback", fearless_simd_kani_512))]
+    type mask64s = mask64x8<Self>;
+    #[cfg(not(all(
+        kani,
+        feature = "force_support_fallback",
+        any(fearless_simd_kani_256, fearless_simd_kani_512)
+    )))]
     type mask64s = mask64x2<Self>;
     #[inline(always)]
     fn level(self) -> Level {

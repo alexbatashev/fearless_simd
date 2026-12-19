@@ -1,0 +1,16 @@
+[package]
+name = "cargo-fearless-simd"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+regex = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+tempfile = "3"
+toml = "0.8"

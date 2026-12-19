@@ -1,0 +1,12 @@
+[package]
+name = "fearless_simd"
+edition = "2024"
+publish = false
+
+[lib]
+path = "model.rs"
+
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fearless_simd_hax)", "cfg(fearless_simd_hax_lift)"] }

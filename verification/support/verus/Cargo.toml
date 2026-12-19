@@ -1,0 +1,27 @@
+[package]
+name = "fearless_simd_verus"
+version = "1.3.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.verus]
+verify = true
+
+[features]
+default = ["std"]
+std = ["production/std"]
+libm = ["production/libm"]
+force_support_fallback = ["production/force_support_fallback"]
+
+[dependencies]
+production = { package = "fearless_simd", path = "../../../fearless_simd", default-features = false }
+vstd = { version = "=0.0.0-2026-12-13-1030", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }

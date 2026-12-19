@@ -1,0 +1,258 @@
+// Copyright 2026 the Fearless_SIMD Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+// Trusted Verus interpretation of the generic SIMD API. Keep arithmetic,
+// mask indexing preconditions and client control flow visible to Verus.
+pub mod fearless_simd {
+use vstd::prelude::*;
+use vstd::std_specs::core::IndexSpec;
+
+verus! {
+#[derive(Clone, Copy)]
+pub struct Sse2 {}
+
+impl Sse2 {
+    #[verifier::external_body]
+    pub unsafe fn assume_supported() -> Self { unimplemented!() }
+}
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
+pub struct {{vector}}<S> {
+    pub token: S,
+    pub lanes: [{{scalar}}; {{lanes}}],
+}
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy)]
+pub struct {{mask}}<S> {
+    pub token: S,
+    pub lanes: [bool; {{lanes}}],
+}
+
+pub open spec fn append_if(s: Seq<{{scalar}}>, v: {{scalar}}, keep: bool) -> Seq<{{scalar}}> {
+    if keep { s.push(v) } else { s }
+}
+
+pub open spec fn selected(x: [{{scalar}}; {{lanes}}], m: [bool; {{lanes}}]) -> Seq<{{scalar}}> {
+    let a = append_if(Seq::empty(), x[0], m[0]);
+    let b = append_if(a, x[1], m[1]);
+    let c = append_if(b, x[2], m[2]);
+    append_if(c, x[3], m[3])
+}
+
+// Only modeled vectors may be the target of an abstract conversion.
+/// Observable mathematical lanes. Mask views are logical, with canonical
+/// signed-array storage represented by zero and minus one.
+pub trait LaneView: Copy {
+    type Elem: Copy;
+    spec fn lanes_seq(self) -> Seq<Self::Elem>;
+}
+impl<T: Copy, const N: usize> LaneView for [T; N] {
+    type Elem = T;
+    open spec fn lanes_seq(self) -> Seq<T> { self@ }
+}
+pub trait Operand<T>: Copy {
+    spec fn operand(self, i: int) -> T;
+    open spec fn canonical(self) -> bool { true }
+}
+impl<V: LaneView> Operand<V::Elem> for V {
+    open spec fn operand(self, i: int) -> V::Elem { self.lanes_seq()[i] }
+}
+
+pub open spec fn packed<T>(xs: Seq<T>, m: Seq<bool>) -> Seq<T>
+    recommends xs.len() == m.len()
+    decreases xs.len()
+{
+    if xs.len() == 0 { Seq::empty() } else {
+        let front = packed(xs.drop_last(), m.drop_last());
+        if m.last() { front.push(xs.last()) } else { front }
+    }
+}
+
+pub open spec fn rank(m: Seq<bool>, i: int) -> int
+    recommends 0 <= i <= m.len()
+{ m.take(i).filter(|b: bool| b).len() as int }
+
+pub open spec fn bit_count(x:u64, n:int) -> int
+    decreases n
+{
+    if n <= 0 { 0 } else { (x & 1u64) as int + bit_count(x >> 1, n-1) }
+}
+pub open spec fn mask_word(m: Seq<bool>) -> u64
+    decreases m.len()
+{
+    if m.len() == 0 { 0 } else {
+        (mask_word(m.skip(1)) << 1) | (if m[0] { 1u64 } else { 0u64 })
+    }
+}
+
+pub trait VectorResult: LaneView {}
+pub trait SimdInto<T: LaneView, S>: Operand<T::Elem> {
+    #[verifier::external_body]
+    fn simd_into(self, simd: S) -> (r: T)
+        requires self.canonical()
+        ensures forall|i:int| 0<=i<r.lanes_seq().len() ==> #[trigger] r.lanes_seq()[i] == self.operand(i)
+    { unimplemented!() }
+}
+impl<X: Operand<T::Elem>, T: SimdFrom<X, S>, S> SimdInto<T, S> for X {}
+pub trait SimdFrom<T: Operand<Self::Elem>, S>: LaneView {
+    #[verifier::external_body]
+    fn simd_from(simd: S, x: T) -> (r: Self)
+        requires x.canonical()
+        ensures forall|i:int| 0<=i<r.lanes_seq().len() ==> #[trigger] r.lanes_seq()[i] == x.operand(i)
+    { unimplemented!() }
+}
+impl<T: LaneView, S> SimdFrom<T, S> for T {}
+
+pub trait CompareArg: Copy {
+    spec fn lane(self, i: int) -> u32;
+}
+impl CompareArg for u32 {
+    open spec fn lane(self, i: int) -> u32 { self }
+}
+impl CompareArg for [u32; 4] {
+    open spec fn lane(self, i: int) -> u32 { self[i] }
+}
+impl<S: Copy> CompareArg for {{vector}}<S> {
+    open spec fn lane(self, i: int) -> u32 { self.lanes[i] }
+}
+impl<S: Simd> {{vector}}<S> {
+    #[verifier::external_body]
+    pub fn simd_from<A: CompareArg>(s: S, x: A) -> (v: Self)
+        ensures forall|i: int| 0 <= i < 4 ==> #[trigger] v.lanes[i] == x.lane(i)
+    { unimplemented!() }
+
+    #[verifier::external_body]
+    pub fn {{compare}}<A: CompareArg>(self, threshold: A) -> (m: {{mask}}<S>)
+        ensures forall|i: int| 0 <= i < {{lanes}} ==> #[trigger] m.lanes[i] == (self.lanes[i] > threshold.lane(i))
+    { unimplemented!() }
+
+    #[verifier::external_body]
+    pub fn {{compress}}(self, mask: {{mask}}<S>) -> (v: Self)
+        ensures
+            v.lanes@.take(selected(self.lanes, mask.lanes).len() as int) == selected(self.lanes, mask.lanes),
+            forall|i: int| selected(self.lanes, mask.lanes).len() <= i < {{lanes}} ==> #[trigger] v.lanes[i] == 0,
+    { unimplemented!() }
+
+    #[verifier::external_body]
+    pub fn to_array(self) -> (x: [{{scalar}}; {{lanes}}])
+        ensures x == self.lanes
+    { unimplemented!() }
+}
+
+impl<S: Simd> {{mask}}<S> {
+    #[verifier::external_body]
+    pub fn test(&self, index: usize) -> (b: bool)
+        requires index < {{lanes}}
+        ensures b == self.lanes[index as int]
+    { unimplemented!() }
+}
+#[allow(non_camel_case_types)]
+pub trait Simd: Copy {
+    type u32s: NativeVector<Mask = Self::mask32s>;
+    type mask32s: NativeMask;
+
+    proof fn mask_width(m: Self::mask32s)
+        ensures m.bits() == m.lanes_seq(), Self::u32s::LEN > 0, m.bits().len() == Self::u32s::LEN;
+}
+
+pub trait NativeMask: LaneView<Elem=bool> {
+    spec fn bits(self) -> Seq<bool>;
+    fn test(&self, index: usize) -> (b: bool)
+        requires index < self.bits().len()
+        ensures b == self.bits()[index as int];
+}
+
+pub open spec fn compact(xs: Seq<u32>, bits: Seq<bool>) -> Seq<u32>
+    recommends xs.len() == bits.len()
+    decreases xs.len()
+{
+    if xs.len() == 0 { Seq::empty() } else {
+        append_if(compact(xs.drop_last(), bits.drop_last()), xs.last(), bits.last())
+    }
+}
+
+// Like index syntax, native Deref has no lane postcondition in vstd.
+#[verifier::external_body]
+pub fn read_array<V: VectorIndex + core::ops::Deref<Target=A>, A: LaneView<Elem=V::Elem>>(x: &V) -> (r:A)
+    ensures r.lanes_seq() == x.lanes_seq()
+{ unimplemented!() }
+
+#[verifier::external_body]
+pub fn write_array<V: VectorIndex + core::ops::DerefMut<Target=A>, A: LaneView<Elem=V::Elem>>(x: &mut V, a:A)
+    ensures final(x).lanes_seq() == a.lanes_seq()
+{ unimplemented!() }
+
+// Platform-dependent overshifts cannot be reduced modulo the lane width.
+pub uninterp spec fn unspecified_shift<V, R, E>(x:V, rhs:R, left:bool, lane:int) -> E;
+
+pub trait VectorIndex: LaneView + core::ops::Index<usize,Output=Self::Elem> {
+    // vstd's Index and IndexMut expose bounds only. The optional @index
+    // directive lowers exactly the corresponding lane read or update.
+    #[verifier::external_body]
+    fn read_lane(&self, i:usize) -> (r:Self::Elem)
+        requires i < Self::LEN
+        ensures self.lanes_seq().len() == Self::LEN, r == self.lanes_seq()[i as int]
+    { unimplemented!() }
+    #[verifier::external_body]
+    fn write_lane(&mut self, i:usize, value:Self::Elem)
+        requires i < Self::LEN
+        ensures old(self).lanes_seq().len() == Self::LEN,
+            final(self).lanes_seq() == old(self).lanes_seq().update(i as int,value)
+    { unimplemented!() }
+
+    const LEN: usize;
+    proof fn valid_index(x: &Self, i: usize)
+        requires i < Self::LEN
+        ensures x.index_req(&i);
+}
+pub broadcast proof fn allow_index<V: VectorIndex>(x: &V, i: usize)
+    requires i < V::LEN
+    ensures #[trigger] x.index_req(&i)
+{ V::valid_index(x, i); }
+
+pub trait NativeVector: VectorIndex + CompareArg + LaneView<Elem=u32> {
+    type Mask: NativeMask;
+    spec fn values(self) -> Seq<u32>;
+
+    fn {{compare}}<A: CompareArg>(self, threshold: A) -> (m: Self::Mask)
+        ensures
+            self.values().len() == Self::LEN,
+            m.bits().len() == self.values().len(),
+            m.bits() == m.lanes_seq(), self.values() == self.lanes_seq(),
+            forall|i: int| 0 <= i < self.values().len() ==> #[trigger] m.bits()[i] == (self.values()[i] > threshold.lane(i));
+
+    fn {{compress}}(self, mask: Self::Mask) -> (v: Self)
+        ensures
+            self.values().len() == Self::LEN,
+            mask.bits().len() == Self::LEN,
+            v.values().len() == self.values().len(),
+            mask.bits() == mask.lanes_seq(), self.values() == self.lanes_seq(), v.values() == v.lanes_seq(),
+            v.values().take(compact(self.values(), mask.bits()).len() as int) == compact(self.values(), mask.bits()),
+            forall|i: int| compact(self.values(), mask.bits()).len() <= i < self.values().len() ==> #[trigger] v.values()[i] == 0;
+}
+
+impl Simd for Sse2 {
+    type u32s = {{vector}}<Sse2>;
+    type mask32s = {{mask}}<Sse2>;
+    proof fn mask_width(m: Self::mask32s) {}
+}
+
+impl NativeMask for {{mask}}<Sse2> {
+    open spec fn bits(self) -> Seq<bool> { self.lanes@ }
+    #[verifier::external_body]
+    fn test(&self, index: usize) -> bool { unimplemented!() }
+}
+
+impl NativeVector for {{vector}}<Sse2> {
+    type Mask = {{mask}}<Sse2>;
+    open spec fn values(self) -> Seq<u32> { self.lanes@ }
+    #[verifier::external_body]
+    fn {{compare}}<A: CompareArg>(self, threshold: A) -> Self::Mask { unimplemented!() }
+    #[verifier::external_body]
+    fn {{compress}}(self, mask: Self::Mask) -> Self { unimplemented!() }
+}
+}
+pub mod prelude { pub use super::{Simd, NativeVector, NativeMask}; }
+}

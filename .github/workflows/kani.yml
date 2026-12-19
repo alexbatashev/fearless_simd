@@ -1,0 +1,23 @@
+name: Kani scalar fallback proof backend
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  native-widths:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - run: |
+          cargo install --locked kani-verifier --version 0.68.0
+          cargo kani setup
+      - run: verification/support/kani/check.sh

@@ -1,0 +1,124 @@
+-- Keep lanes as raw IEEE encodings: Lean's Float model canonicalizes NaNs.
+-- RustM cannot represent a fresh choice on each invocation. A missing
+-- result blocks a success proof, without asserting a runtime Rust panic.
+def fpRequire {α : Type} : Option α → RustM α
+  | some x => ok x
+  | none => fail Error.panic
+
+def fpLanes {V α : Type} (v : View V α n) (xs : List (Option α)) : RustM V := do
+  let values ← fpRequire (xs.mapM id)
+  let vs ← checked n values
+  ok (v.make vs)
+
+structure FPFormat where
+  sign : Nat
+  inf : Nat
+  unitBit : Nat  -- smallest normal encoding
+  bias : Nat
+
+def binary32 : FPFormat := ⟨2^31, 0x7f800000, 2^23, 127⟩
+def binary64 : FPFormat := ⟨2^63, 0x7ff0000000000000, 2^52, 1023⟩
+
+namespace FPFormat
+variable (f : FPFormat)
+
+def mag (a : Nat) := a % f.sign
+def nan (a : Nat) : Bool := f.mag a > f.inf
+def quiet (a : Nat) : Bool := f.mag a ≥ f.inf + f.unitBit / 2
+
+-- Positive finite conversion factors preserve signed zeros and infinities.
+-- Reciprocal estimates exchange these classes. No portable finite accuracy
+-- or repeatability is assumed for ordinary nonzero inputs.
+def special (reciprocal : Bool) (a : Nat) : Option Nat :=
+  let m := f.mag a
+  if m == 0 || m == f.inf then
+    some (if reciprocal then a - m + (f.inf - m) else a)
+  else none
+
+-- Round the magnitude in units of the last retained bit. For |x| < 1
+-- compare against the encoding of 0.5 separately (implicit leading bit).
+inductive Rounding where
+  | trunc | ceil | floor | away | even
+  deriving BEq
+
+def integral (mode : Rounding) (a : Nat) : Nat :=
+  let m := f.mag a
+  let e := m / f.unitBit
+  let s := a - m
+  if e ≥ f.bias + f.unitBit.log2 || m == 0 then a
+  else
+    let small := e < f.bias
+    let step := 2 ^ (f.bias + f.unitBit.log2 - e)
+    let base := if small then 0 else m / step * step
+    let next := if small then f.bias * f.unitBit else base + step
+    let half := if small then (f.bias - 1) * f.unitBit else base + step / 2
+    let up := match mode with
+      | .trunc => false
+      | .ceil => s == 0 && m != base
+      | .floor => s != 0 && m != base
+      | .away => decide (m ≥ half)
+      | .even => decide (m > half) || (m == half && !small && (m / step) % 2 == 1)
+    s + (if up then next else base)
+
+def lt (a b : Nat) : Bool :=
+  if f.nan a || f.nan b || (f.mag a == 0 && f.mag b == 0) then false
+  else if a ≥ f.sign then b < f.sign || a > b
+  else b < f.sign && a < b
+
+def extreme (high precise : Bool) (a b : Nat) : Option Nat :=
+  if f.nan a || f.nan b then
+    if precise && f.quiet a && !f.nan b then some b
+    else if precise && f.quiet b && !f.nan a then some a
+    else none
+  else if f.lt a b then some (if high then b else a)
+  else if f.lt b a then some (if high then a else b)
+  else if a == b then some a else none
+
+def reduceExtreme (high precise : Bool) (xs : List Nat) : Option Nat := do
+  guard (!xs.any (fun x => f.nan x && !(precise && f.quiet x)))
+  let a :: rest := xs.filter (fun x => !f.nan x) | none
+  -- A mixed-zero tie only matters if zero is the final extremum.
+  let best := rest.foldl (fun x y => if f.lt x y == high then y else x) a
+  if f.mag best == 0 && xs.contains 0 && xs.contains f.sign then none
+  else some best
+
+end FPFormat
+
+def fp32Result (x : Float32) : Option UInt32 :=
+  if x.isNaN then none else some x.toBits
+
+def fp64Result (x : Float) : Option UInt64 :=
+  if x.isNaN then none else some x.toBits
+
+theorem fp32Result_success (x : Float32) (bits : UInt32) :
+    fp32Result x = some bits ↔ x.isNaN = false ∧ x.toBits = bits := by
+  unfold fp32Result
+  cases x.isNaN <;> simp
+
+theorem fp64Result_success (x : Float) (bits : UInt64) :
+    fp64Result x = some bits ↔ x.isNaN = false ∧ x.toBits = bits := by
+  unfold fp64Result
+  cases x.isNaN <;> simp
+
+def fpAgree {α : Type} [DecidableEq α] (x y : Option α) : Option α :=
+  if x = y then x else none
+
+theorem fpAgree_success {α : Type} [DecidableEq α] (x y : Option α) (z : α) :
+    fpAgree x y = some z ↔ x = some z ∧ y = some z := by
+  unfold fpAgree
+  split <;> grind
+
+-- Wide vectors combine corresponding lanes of the two halves first.
+-- The 128-bit base case combines adjacent pairs.
+def fpReduce {α : Type} (op : α → α → Option α) (base : Nat) :
+    Nat → List α → Option α
+  | _, [a] => some a
+  | _, [a,b] => op a b
+  | _fuel+1, [a,b,c,d] => do
+    if base = 4 then op (← op a b) (← op c d)
+    else op (← op a c) (← op b d)
+  | fuel+1, xs => do
+    let k := xs.length / 2
+    let pairs := (xs.take k).zip (xs.drop k)
+    fpReduce op base fuel (← pairs.mapM (fun p => op p.1 p.2))
+  | 0, _ => none

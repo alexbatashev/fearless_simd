@@ -1,0 +1,64 @@
+name: Downstream SIMD proofs
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: verification/filter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version 0.68.0
+          cargo kani setup
+      - name: Install Verus
+        env:
+          V: 0.2026.12.13.c2ee748
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://github.com/verus-lang/verus/releases/download/release/$V/verus-$V-x86-linux.zip" -o verus.zip
+          unzip -q verus.zip
+          chmod +x verus-x86-linux/{cargo-verus,verus,rust_verify,z3}
+          echo "$RUNNER_TEMP/verus-x86-linux" >> "$GITHUB_PATH"
+      - name: Install hax and Lean
+        run: |
+          rustup toolchain install nightly-2026-11-25 --profile minimal -c rustc-dev,llvm-tools,rust-src
+          cargo install --locked cargo-hax --version 0.5.1
+          cargo hax tools install
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: cargo install --locked --path ../cargo-fearless-simd
+      - run: cargo test --locked --manifest-path ../cargo-fearless-simd/Cargo.toml
+      - name: Check mixed Lean proofs and all token callers through Cargo
+        run: cargo test --locked --manifest-path ../cargo-fearless-simd/Cargo.toml --test downstream -- --ignored --nocapture
+      - name: Check native widths through Cargo
+        working-directory: verification/support/kani/client
+        run: cargo fearless-simd kani --harness check_toggle --output-format terse
+      - name: Run and verify the inline Rust contracts
+        working-directory: verification/rust-verus
+        run: |
+          cargo test --locked
+          cargo verus verify
+          cargo kani --harness check_same --output-format terse
+          set -o pipefail
+          cargo fearless-simd hax --check Proofs.lean | tee "$RUNNER_TEMP/inline.log"
+          for theorem in same_correct masked_min_correct; do
+            grep -Fx "'verified_kernel.$theorem' depends on axioms: [propext, Classical.choice, Quot.sound]" "$RUNNER_TEMP/inline.log"
+          done
+      - run: bash ../support/verus/test_signatures.sh
+      - run: bash ../support/verus/test_api.sh
+      - run: bash ../support/verus/test_operators.sh
+      - run: ./check.sh

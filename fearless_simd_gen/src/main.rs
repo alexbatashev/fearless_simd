@@ -15,8 +15,6 @@ use std::{fs::File, io::Write, path::Path};
 use clap::{Parser, ValueEnum};
 use proc_macro2::TokenStream;
 
-use crate::level::Level as _;
-
 mod arch;
 mod generic;
 mod level;
@@ -28,6 +26,12 @@ mod mk_simd_types;
 mod mk_wasm;
 mod mk_x86;
 mod ops;
+mod proof_api;
+mod proof_check;
+mod proof_hax;
+mod proof_verus;
+mod proof_verus_ops;
+mod proofs;
 mod types;
 
 #[derive(Clone, Copy, ValueEnum, Debug)]
@@ -59,6 +63,14 @@ enum Module {
 struct Cli {
     #[arg(short, long, help = "Generate a specific module and print to stdout")]
     module: Option<Module>,
+
+    /// Generate just the proof bindings under verification/support.
+    #[arg(long, conflicts_with = "module")]
+    proofs: bool,
+
+    /// Check that the generated proof bindings are up to date without writing them.
+    #[arg(long, requires = "proofs")]
+    check: bool,
 }
 
 impl Module {
@@ -67,13 +79,20 @@ impl Module {
             Self::SimdTypes => mk_simd_types::mk_simd_types(),
             Self::SimdTrait => mk_simd_trait::mk_simd_trait(),
             Self::Ops => mk_ops::mk_ops(),
-            Self::Neon => mk_neon::Neon.make_module(),
-            Self::Wasm => mk_wasm::WasmSimd128.make_module(),
-            Self::Fallback => mk_fallback::Fallback.make_module(),
-            Self::Sse2 => mk_x86::X86::Sse2.make_module(),
-            Self::Sse4_2 => mk_x86::X86::Sse4_2.make_module(),
-            Self::Avx2 => mk_x86::X86::Avx2.make_module(),
-            Self::Avx512 => mk_x86::X86::Avx512.make_module(),
+            backend => backend.level().expect("SIMD backend").make_module(),
+        }
+    }
+
+    fn level(self) -> Option<&'static dyn level::Level> {
+        match self {
+            Self::SimdTypes | Self::SimdTrait | Self::Ops => None,
+            Self::Neon => Some(&mk_neon::Neon),
+            Self::Wasm => Some(&mk_wasm::WasmSimd128),
+            Self::Fallback => Some(&mk_fallback::Fallback),
+            Self::Sse2 => Some(&mk_x86::X86::Sse2),
+            Self::Sse4_2 => Some(&mk_x86::X86::Sse4_2),
+            Self::Avx2 => Some(&mk_x86::X86::Avx2),
+            Self::Avx512 => Some(&mk_x86::X86::Avx512),
         }
     }
 
@@ -100,7 +119,10 @@ impl Module {
             )
             .unwrap();
         drop(stdin);
-        child.wait().expect("`rustfmt` should succeed");
+        assert!(
+            child.wait().expect("wait for rustfmt").success(),
+            "rustfmt failed"
+        );
     }
 
     fn file_base(self) -> &'static str {
@@ -134,8 +156,11 @@ const MODULES: &[Module] = &[
 
 const FILE_BASE: &str = "./fearless_simd/src/generated";
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    if cli.proofs {
+        return proofs::generate(cli.check);
+    }
     if let Some(module) = cli.module {
         module.generate(std::process::Stdio::inherit());
     } else {
@@ -150,5 +175,7 @@ fn main() {
             let file = File::create(&path).expect("error creating {path:?}");
             module.generate(file);
         }
+        proofs::generate(false)?;
     }
+    Ok(())
 }

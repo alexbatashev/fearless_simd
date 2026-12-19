@@ -10,6 +10,8 @@ use crate::{
     types::{SIMD_TYPES, ScalarType, VecType, type_imports},
 };
 
+pub(crate) const KANI_FALLBACK_WIDTHS: [usize; 2] = [256, 512];
+
 /// Trait implemented by each SIMD level code generator. The methods on top must be provided by each code generator; the
 /// others are provided as default trait methods that call into the non-default ones.
 pub(crate) trait Level {
@@ -77,7 +79,10 @@ pub(crate) trait Level {
         op: Op,
         vec_ty: &VecType,
         body: impl FnOnce(&Ident) -> TokenStream,
-    ) -> TokenStream {
+    ) -> TokenStream
+    where
+        Self: Sized,
+    {
         op.simd_trait_kernel_method(self.token(), vec_ty, body)
     }
 
@@ -209,6 +214,14 @@ pub(crate) trait Level {
 
         let level_body = self.make_level_body();
 
+        // Kani proof backend: vary only the native aliases. Keep the actual
+        // fallback kernels, including split/combine above 128 bits.
+        let fallback = self.name() == "Fallback";
+        let proof_attrs = fallback.then(|| {
+            quote! {
+                #[allow(unexpected_cfgs, reason = "Private Kani proof backend selectors")]
+            }
+        });
         let mut assoc_types = vec![];
         for (scalar, scalar_bits) in [
             (ScalarType::Float, 32),
@@ -229,12 +242,27 @@ pub(crate) trait Level {
             let native_width_ty = VecType::new(scalar, scalar_bits, native_width / scalar_bits);
             let name = native_width_ty.rust();
             let native_width_name = scalar.native_width_name(scalar_bits);
+            if fallback {
+                for width in KANI_FALLBACK_WIDTHS {
+                    let flag = format_ident!("fearless_simd_kani_{width}");
+                    let wide = VecType::new(scalar, scalar_bits, width / scalar_bits).rust();
+                    assoc_types.push(quote! {
+                        #[cfg(all(kani, feature = "force_support_fallback", #flag))]
+                        type #native_width_name = #wide<Self>;
+                    });
+                }
+                assoc_types.push(quote! {
+                    #[cfg(not(all(kani, feature = "force_support_fallback",
+                        any(fearless_simd_kani_256, fearless_simd_kani_512))))]
+                });
+            }
             assoc_types.push(quote! {
                 type #native_width_name = #name<Self>;
             });
         }
 
         quote! {
+            #proof_attrs
             impl Simd for #level_tok {
                 #( #assoc_types )*
 

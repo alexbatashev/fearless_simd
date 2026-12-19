@@ -1,0 +1,17 @@
+[package]
+name = "verified-kernel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+fearless_simd = { package = "fearless_simd_verus", path = "../support/verus", features = ["force_support_fallback"] }
+vstd = "=0.0.0-2026-12-13-1030"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

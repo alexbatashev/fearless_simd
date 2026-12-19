@@ -1,0 +1,130 @@
+-- Byte addresses follow the target's native order. Keeping the order abstract
+-- also covers the portable fallback on big-endian machines.
+opaque simdLittleEndian : Bool
+
+def byteOffset (size i : Nat) : Nat :=
+  if simdLittleEndian then i else size - 1 - i
+
+def laneBytes (size value : Nat) : List U8 :=
+  (List.range size).map fun i =>
+    ⟨BitVec.ofNat 8 (value >>> (8 * byteOffset size i))⟩
+
+def bytesLane (size : Nat) (bytes : List U8) : Nat :=
+  ((List.range size).map fun i =>
+    (bytes[i]?.getD 0#u8).val <<< (8 * byteOffset size i)).sum
+
+def unpackBytes {α : Type} (size : Nat) (build : Nat → α) (xs : List U8) : List α :=
+  (List.range (xs.length / size)).map fun i =>
+    build (bytesLane size ((xs.drop (i * size)).take size))
+
+-- Zero-fill is observable only for precise operations. Reject a relaxed
+-- miss before evaluating the lookup, including a miss in a 128-bit block.
+def swizzleValid (block : Bool) (xs idx : List U8) : Bool :=
+  idx.all fun j => decide (j.val < (if block then 16 else xs.length))
+
+def swizzleBytes (_op : String) (block _precise : Bool) (xs idx : List U8) : List U8 :=
+  idx.mapIdx fun i j =>
+    let source := if block then (xs.drop (i / 16 * 16)).take 16 else xs
+    source[j.val]?.getD 0#u8
+
+theorem swizzle_lookup (op : String) (p : Bool) (xs idx : List U8)
+    (i : Nat) (hi : i < idx.length) (hj : idx[i].val < xs.length) :
+    (swizzleBytes op false p xs idx)[i]'(by simp [swizzleBytes, hi]) = xs[idx[i].val] := by
+  simp [swizzleBytes, List.getElem?_eq_getElem hj]
+
+theorem swizzle_zero (op : String) (xs idx : List U8)
+    (i : Nat) (hi : i < idx.length) (hj : xs.length ≤ idx[i].val) :
+    (swizzleBytes op false true xs idx)[i]'(by simp [swizzleBytes, hi]) = 0#u8 := by
+  simp [swizzleBytes, List.getElem?_eq_none hj]
+
+def convertLanes {V α : Type} (v : View V α n) (xs : List α) : RustM V := do
+  let a ← checked n xs
+  ok (v.make a)
+
+def widenHalves {V α : Type} (v : View V α n) (xs : List α) : RustM (V × V) := do
+  let lo ← convertLanes v (xs.take n.val)
+  let hi ← convertLanes v (xs.drop n.val)
+  ok (lo, hi)
+
+theorem widenHalves_append {V α : Type} (v : View V α n) (a b : Std.Array α n) :
+    widenHalves v (a.val ++ b.val) = ok (v.make a, v.make b) := by
+  have ha : a.val.length = n.val := by simp
+  have ht : (a.val ++ b.val).take n.val = a.val := by rw [← ha]; simp
+  have hd : (a.val ++ b.val).drop n.val = b.val := by rw [← ha]; simp
+  simp [widenHalves, ht, hd, convertLanes, checked, Std.Array.make]
+
+def adjacentSums : List Int → List Int
+  | a :: b :: rest => (a + b) :: adjacentSums rest
+  | _ => []
+
+-- A Boolean mask cannot preserve any other integer bit pattern.
+def maskLanes (xs : List Int) : RustM (List Bool) :=
+  if xs.all (fun a => a == 0 || a == -1) then ok (xs.map (· == -1))
+  else fail Error.panic
+
+-- IEEE binary32/64 decoded directly, so precise truncation does not depend
+-- on host floating-point casts. NaN maps to zero, infinities saturate.
+def truncateLane (frac expBits : Nat) (lo hi : Int) (precise : Bool)
+    (bits : Nat) : Option Int :=
+  let limit := 2 ^ expBits - 1
+  let exp := (bits >>> frac) % (limit + 1)
+  let tailBits := bits % (2 ^ frac)
+  let mantissa := if exp == 0 then tailBits else 2 ^ frac + tailBits
+  let magnitude := (mantissa <<< max 1 exp) >>> (limit / 2 + frac)
+  let value := if bits.testBit (frac + expBits) then -(magnitude : Int) else (magnitude : Int)
+  if exp == limit && tailBits != 0 then (if precise then some 0 else none)
+  else if precise then some (max lo (min hi value))
+  else if lo ≤ value ∧ value ≤ hi then some value else none
+
+def truncateLanes (frac expBits : Nat) (lo hi : Int) (precise : Bool)
+    (xs : List Nat) : RustM (List Int) :=
+  match xs.mapM (truncateLane frac expBits lo hi precise) with
+  | some ys => ok ys
+  | none => fail Error.panic
+
+-- Generic Rust return types select a lane representation. The operation
+-- itself stays here, independent of the client and the destination register.
+class ConversionLane (α : Type) where
+  bytes : Nat
+  signed : Bool
+  make : Int → α
+
+instance : ConversionLane U8 := ⟨1, false, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane U16 := ⟨2, false, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane U32 := ⟨4, false, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane U64 := ⟨8, false, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane I8 := ⟨1, true, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane I16 := ⟨2, true, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane I32 := ⟨4, true, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane I64 := ⟨8, true, fun x => ⟨BitVec.ofInt _ x⟩⟩
+instance : ConversionLane Std.F32 := ⟨4, false, fun x => UInt32.ofBitVec (BitVec.ofInt _ x)⟩
+instance : ConversionLane Std.F64 := ⟨8, false, fun x => UInt64.ofBitVec (BitVec.ofInt _ x)⟩
+
+class ConversionTarget {V : Type} (v : View V U32 n) (T : Type) where
+  bytes : Nat
+  signed : Bool
+  build : List Int → RustM T
+
+instance {V α : Type} {m : Usize} (v : View V U32 n) [lane : ConversionLane α] :
+    ConversionTarget v (Std.Array α m) :=
+  ⟨lane.bytes, lane.signed, fun xs => checked m (xs.map lane.make)⟩
+
+instance (priority := low) {V : Type} (v : View V U32 n) : ConversionTarget v V :=
+  ⟨4, false, fun xs => convertLanes v (xs.map (fun x => ⟨BitVec.ofInt _ x⟩))⟩
+
+def bitcastTo {V : Type} (v : View V U32 n) (T : Type) [dst : ConversionTarget v T]
+    (xs : List U8) : RustM T :=
+  dst.build (unpackBytes dst.bytes Int.ofNat xs)
+
+def truncateTo {V : Type} (v : View V U32 n) (T : Type) [dst : ConversionTarget v T]
+    (frac expBits : Nat) (precise : Bool) (xs : List Nat) : RustM T :=
+  let limit : Int := 2 ^ (frac + expBits + 1 - dst.signed.toNat)
+  let lo := if dst.signed then -limit else 0
+  truncateLanes frac expBits lo (limit - 1) precise xs >>= dst.build
+
+theorem swizzle_block_lookup (op : String) (xs idx : List U8)
+    (i : Nat) (hi : i < idx.length) (hj : idx[i].val < 16)
+    (hx : i / 16 * 16 + idx[i].val < xs.length) :
+    (swizzleBytes op true false xs idx)[i]'(by simp [swizzleBytes, hi]) =
+      xs[i / 16 * 16 + idx[i].val] := by
+  simp [swizzleBytes, List.getElem?_take, hj, List.getElem?_drop, List.getElem?_eq_getElem hx]
